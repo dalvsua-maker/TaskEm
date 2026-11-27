@@ -1,0 +1,11 @@
+services:
+  web:
+    build: .
+    ports:
+      - "8000:80"
+    # MONGODB_URI y MONGODB_DB se leen de tu archivo .env
+    env_file: .env
+    volumes:
+      # Montamos el código para ver los cambios sin reconstruir la imagen
+      - ./public:/var/www/html/public
+      - ./src:/var/www/html/src
