@@ -213,8 +213,8 @@ function users_by_ids(array $ids): array
 // Permisos sobre tableros y tarjetas
 
 /**
- * Carga un tablero y comprueba que el usuario es miembro.
- * Responde 404 si no existe y 403 si no es miembro.
+ * Carga un tablero y comprueba que el usuario tiene acceso (cualquier rol).
+ * Responde 404 si no existe y 403 si no está en el tablero.
  *
  * @param ObjectId $boardId Id del tablero.
  * @param ObjectId $userId Id del usuario actual.
@@ -229,17 +229,71 @@ function load_board_for(ObjectId $boardId, ObjectId $userId): array
     if (!$board) {
         fail("Tablero no encontrado", 404);
     }
-    $isMember = false;
-    foreach ($board["members"] as $m) {
-        if ((string) $m === (string) $userId) {
-            $isMember = true;
-            break;
-        }
-    }
-    if (!$isMember) {
+    if (!in_ids($userId, $board["members"])) {
         fail("No tienes acceso a este tablero", 403);
     }
     return $board;
+}
+
+/**
+ * Indica si un id está en una lista de ids.
+ *
+ * @param ObjectId $id Id que se busca.
+ * @param array $ids Lista de ObjectId.
+ * @return bool
+ */
+function in_ids(ObjectId $id, array $ids): bool
+{
+    foreach ($ids as $other) {
+        if ((string) $other === (string) $id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Rol de un usuario en un tablero al que ya sabemos que tiene acceso.
+ *
+ * @param array $board Tablero cargado con load_board_for().
+ * @param ObjectId $userId Id del usuario.
+ * @return string "admin", "member" u "observer".
+ */
+function board_role(array $board, ObjectId $userId): string
+{
+    if ((string) $board["ownerId"] === (string) $userId) {
+        return "admin";
+    }
+    // Los tableros antiguos no tienen el campo observers
+    return in_ids($userId, $board["observers"] ?? []) ? "observer" : "member";
+}
+
+/**
+ * Exige ser el admin del tablero; si no, responde 403 y termina.
+ *
+ * @param array $board Tablero cargado con load_board_for().
+ * @param ObjectId $userId Id del usuario actual.
+ * @return void
+ */
+function require_admin(array $board, ObjectId $userId): void
+{
+    if (board_role($board, $userId) !== "admin") {
+        fail("Solo el admin del tablero puede hacer esto", 403);
+    }
+}
+
+/**
+ * Exige poder modificar tarjetas (admin o miembro); los observadores reciben 403.
+ *
+ * @param array $board Tablero cargado con load_board_for().
+ * @param ObjectId $userId Id del usuario actual.
+ * @return void
+ */
+function require_editor(array $board, ObjectId $userId): void
+{
+    if (board_role($board, $userId) === "observer") {
+        fail("Los observadores solo pueden ver el tablero", 403);
+    }
 }
 
 /**
@@ -261,46 +315,37 @@ function load_card(ObjectId $cardId): array
 }
 
 /**
- * Indica si el usuario es el creador de la tarjeta.
+ * Indica si el usuario puede borrar la tarjeta: el admin siempre,
+ * un miembro solo si la creó él.
  *
  * @param array $card Tarjeta cargada con load_card().
+ * @param string $role Rol del usuario en el tablero (board_role()).
  * @param ObjectId $userId Id del usuario actual.
  * @return bool
  */
-function is_card_creator(array $card, ObjectId $userId): bool
+function can_delete_card(array $card, string $role, ObjectId $userId): bool
 {
-    return (string) $card["creatorId"] === (string) $userId;
+    return $role === "admin" ||
+        ($role === "member" &&
+            (string) $card["creatorId"] === (string) $userId);
 }
 
 /**
- * Indica si el usuario es colaborador de la tarjeta.
- *
- * @param array $card Tarjeta cargada con load_card().
- * @param ObjectId $userId Id del usuario actual.
- * @return bool
- */
-function is_card_collaborator(array $card, ObjectId $userId): bool
-{
-    foreach ($card["collaborators"] as $c) {
-        if ((string) $c === (string) $userId) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * Prepara una tarjeta para enviarla al cliente, con el rol del usuario actual.
+ * Prepara una tarjeta para enviarla al cliente. Las personas asignadas
+ * se guardan en el campo "collaborators" y no tienen permisos especiales.
  *
  * @param array $card Tarjeta cargada de la base de datos.
+ * @param string $role Rol del usuario actual en el tablero.
  * @param ObjectId $userId Id del usuario actual.
  * @param array $usersMap Mapa id => usuario público (de users_by_ids()).
  * @return array Tarjeta lista para convertir a JSON.
  */
-function card_to_json(array $card, ObjectId $userId, array $usersMap): array
-{
-    $isCreator = is_card_creator($card, $userId);
-    $isCollab = is_card_collaborator($card, $userId);
+function card_to_json(
+    array $card,
+    string $role,
+    ObjectId $userId,
+    array $usersMap,
+): array {
     return [
         "id" => (string) $card["_id"],
         "boardId" => (string) $card["boardId"],
@@ -309,8 +354,8 @@ function card_to_json(array $card, ObjectId $userId, array $usersMap): array
         "description" => $card["description"] ?? "",
         "position" => $card["position"],
         "creator" => $usersMap[(string) $card["creatorId"]] ?? null,
-        // Cambiar ids de colaboradores por sus datos públicos
-        "collaborators" => array_values(
+        // Cambiar ids de asignados por sus datos públicos
+        "assignees" => array_values(
             array_filter(
                 array_map(
                     fn($c) => $usersMap[(string) $c] ?? null,
@@ -326,12 +371,7 @@ function card_to_json(array $card, ObjectId $userId, array $usersMap): array
             ],
             $card["objectives"],
         ),
-        // Rol y permisos del usuario actual sobre esta tarjeta
-        "role" => $isCreator
-            ? "creator"
-            : ($isCollab ? "collaborator" : "viewer"),
-        "canMove" => $isCreator,
-        "canCheck" => $isCreator || $isCollab,
-        "canEdit" => $isCreator,
+        // Permiso que la interfaz usa para mostrar "Borrar tarjeta"
+        "canDelete" => can_delete_card($card, $role, $userId),
     ];
 }
