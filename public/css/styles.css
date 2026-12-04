@@ -1,0 +1,134 @@
+/**
+ * Estilos propios de Task'em, encima de Bootstrap 5.
+ */
+
+/* Colores de la marca y del tablero */
+:root {
+  --brand: #3b4cca;
+  --brand-dark: #2c3aa0;
+  --board-bg: #eef1f8;
+  --column-bg: #dfe4f0;
+}
+
+/* Marca y página de entrar */
+.bg-brand {
+  background: var(--brand);
+}
+.brand {
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+.auth-page {
+  background: linear-gradient(135deg, var(--brand) 0%, #7b5cd6 100%);
+}
+.auth-page .brand {
+  color: #fff;
+}
+
+/* Lista de tableros */
+.board-tile {
+  border-top: 4px solid var(--brand);
+  transition: transform 0.1s ease;
+}
+.board-tile:hover {
+  transform: translateY(-2px);
+}
+
+/* Página del tablero */
+.board-page {
+  background: var(--board-bg);
+  min-height: 100vh;
+}
+.board-header {
+  background: #fff;
+  border-bottom: 1px solid #d6dbe8;
+}
+
+/* Fila de columnas con scroll horizontal */
+.board-columns {
+  display: flex;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 1rem;
+  overflow-x: auto;
+  min-height: calc(100vh - 110px);
+}
+
+/* Cada columna */
+.board-column {
+  flex: 0 0 280px;
+  background: var(--column-bg);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  max-height: calc(100vh - 140px);
+  display: flex;
+  flex-direction: column;
+  transition: outline-color 0.1s;
+  outline: 2px dashed transparent;
+}
+.board-column.drop-target {
+  outline-color: var(--brand);
+}
+.board-column.add-column {
+  background: rgba(255, 255, 255, 0.5);
+}
+.card-list {
+  overflow-y: auto;
+  min-height: 8px;
+}
+
+/* Tarjetas y arrastre */
+.task-card {
+  cursor: pointer;
+  border: 0;
+}
+.task-card.movable {
+  cursor: grab;
+}
+.task-card.dragging {
+  opacity: 0.4;
+}
+.task-card:hover {
+  box-shadow: 0 0.25rem 0.5rem rgba(0, 0, 0, 0.12) !important;
+}
+
+/* Avatares con iniciales */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #6c757d;
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.avatars .avatar {
+  margin-right: -6px;
+  border: 2px solid #fff;
+}
+.avatar-creator {
+  background: var(--brand);
+}
+
+/* Botones de mover columna */
+.column-tools .btn {
+  color: #6c757d;
+}
+.column-tools .btn:disabled {
+  opacity: 0.3;
+}
+
+/* Sugerencias del buscador de personas */
+.user-suggestions {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 10;
+  max-height: 240px;
+  overflow-y: auto;
+}
