@@ -26,12 +26,80 @@ declare(strict_types=1);
 // Cargar el kit de arranque
 require_once __DIR__ . "/../../src/bootstrap.php";
 
+use MongoDB\BSON\ObjectId;
+use MongoDB\BSON\Regex;
 use MongoDB\BSON\UTCDateTime;
 
 // Todo este archivo exige sesión iniciada
 $userId = require_login();
 $id = $_GET["id"] ?? null;
 $action = $_GET["action"] ?? "";
+
+/**
+ * Lee y valida un rol que se puede asignar a otra persona.
+ *
+ * @param mixed $role Valor recibido del cliente.
+ * @return string "member" u "observer".
+ */
+function assignable_role(mixed $role): string
+{
+    if ($role !== "member" && $role !== "observer") {
+        fail('El rol debe ser "member" u "observer"');
+    }
+    return $role;
+}
+
+/**
+ * Lee un nombre obligatorio del cuerpo de la petición.
+ *
+ * @param string $what Qué se está nombrando, para el mensaje de error.
+ * @return string
+ */
+function required_name(string $what): string
+{
+    $name = trim((string) (body()["name"] ?? ""));
+    if ($name === "") {
+        fail("$what necesita un nombre");
+    }
+    return $name;
+}
+
+/**
+ * Posición de una columna dentro del tablero, o 404 si no existe.
+ *
+ * @param array $board Tablero cargado.
+ * @param string $columnId Id de la columna.
+ * @return int
+ */
+function column_index(array $board, string $columnId): int
+{
+    foreach ($board["columns"] as $i => $col) {
+        if ($col["id"] === $columnId) {
+            return $i;
+        }
+    }
+    fail("Columna no encontrada", 404);
+}
+
+/**
+ * Saca a una persona del tablero y de las tarjetas donde estaba asignada.
+ * Las tarjetas que creó se quedan en el tablero.
+ *
+ * @param ObjectId $boardId Id del tablero.
+ * @param ObjectId $personId Id de la persona.
+ * @return void
+ */
+function remove_from_board(ObjectId $boardId, ObjectId $personId): void
+{
+    db()->boards->updateOne(
+        ["_id" => $boardId],
+        ['$pull' => ["members" => $personId, "observers" => $personId]],
+    );
+    db()->cards->updateMany(
+        ["boardId" => $boardId],
+        ['$pull' => ["collaborators" => $personId]],
+    );
+}
 
 // Sin id: listar mis tableros o crear uno nuevo
 if ($id === null) {
@@ -142,6 +210,183 @@ switch (method() . ":$action") {
             ),
             "me" => (string) $userId,
         ]);
+
+    // Renombrar el tablero
+    case "PATCH:rename":
+        require_admin($board, $userId);
+        $name = required_name("El tablero");
+        db()->boards->updateOne(
+            ["_id" => $boardId],
+            ['$set' => ["name" => $name]],
+        );
+        json_response(["name" => $name]);
+
+    // Borrar el tablero con todas sus tarjetas
+    case "DELETE:":
+        require_admin($board, $userId);
+        db()->cards->deleteMany(["boardId" => $boardId]);
+        db()->boards->deleteOne(["_id" => $boardId]);
+        json_response(["ok" => true]);
+
+    // Personas: sugerencias para añadir
+    case "GET:search-users":
+        require_admin($board, $userId);
+        $q = trim((string) ($_GET["q"] ?? ""));
+        if (mb_strlen($q) < 2) {
+            json_response(["users" => []]);
+        }
+        // preg_quote evita que caracteres como "." o "*" cambien la búsqueda
+        $pattern = new Regex(preg_quote($q), "i");
+        $cursor = db()->users->find(
+            [
+                "_id" => ['$nin' => $board["members"]],
+                '$or' => [["name" => $pattern], ["email" => $pattern]],
+            ],
+            ["sort" => ["name" => 1], "limit" => 8],
+        );
+        $found = [];
+        foreach ($cursor as $u) {
+            $found[] = public_user($u);
+        }
+        json_response(["users" => $found]);
+
+    // Personas: añadir con un rol
+    case "POST:member":
+        require_admin($board, $userId);
+        $in = body();
+        $newRole = assignable_role($in["role"] ?? "member");
+        $email = strtolower(trim((string) ($in["email"] ?? "")));
+        $user = db()->users->findOne(["email" => $email]);
+        if (!$user) {
+            fail("No hay ningún usuario registrado con ese email", 404);
+        }
+        if (in_ids($user["_id"], $board["members"])) {
+            fail("Esa persona ya está en el tablero");
+        }
+        $update = ['$addToSet' => ["members" => $user["_id"]]];
+        if ($newRole === "observer") {
+            $update['$addToSet']["observers"] = $user["_id"];
+        }
+        db()->boards->updateOne(["_id" => $boardId], $update);
+        json_response(
+            ["member" => public_user($user) + ["role" => $newRole]],
+            201,
+        );
+
+    // Personas: cambiar el rol
+    case "PATCH:member":
+        require_admin($board, $userId);
+        $personId = oid($_GET["userId"] ?? null);
+        $newRole = assignable_role(body()["role"] ?? null);
+        if (!in_ids($personId, $board["members"])) {
+            fail("Esa persona no está en el tablero", 404);
+        }
+        if ((string) $personId === (string) $userId) {
+            fail("El admin no puede cambiar su propio rol");
+        }
+        if ($newRole === "observer") {
+            // Un observador no puede estar asignado a tarjetas
+            db()->boards->updateOne(
+                ["_id" => $boardId],
+                ['$addToSet' => ["observers" => $personId]],
+            );
+            db()->cards->updateMany(
+                ["boardId" => $boardId],
+                ['$pull' => ["collaborators" => $personId]],
+            );
+        } else {
+            db()->boards->updateOne(
+                ["_id" => $boardId],
+                ['$pull' => ["observers" => $personId]],
+            );
+        }
+        json_response([
+            "userId" => (string) $personId,
+            "role" => $newRole,
+        ]);
+
+    // Personas: quitar a alguien
+    case "DELETE:member":
+        require_admin($board, $userId);
+        $personId = oid($_GET["userId"] ?? null);
+        if ((string) $personId === (string) $userId) {
+            fail(
+                "El admin no puede quitarse a sí mismo; si ya no quiere el tablero, puede borrarlo",
+            );
+        }
+        remove_from_board($boardId, $personId);
+        json_response(["ok" => true]);
+
+    // Personas: salir del tablero
+    case "POST:leave":
+        if ($role === "admin") {
+            fail(
+                "El admin no puede salir del tablero; si ya no lo quiere, puede borrarlo",
+            );
+        }
+        remove_from_board($boardId, $userId);
+        json_response(["ok" => true]);
+
+    // Columnas: crear
+    case "POST:column":
+        require_admin($board, $userId);
+        $column = [
+            "id" => bin2hex(random_bytes(6)),
+            "name" => required_name("La columna"),
+        ];
+        db()->boards->updateOne(
+            ["_id" => $boardId],
+            ['$push' => ["columns" => $column]],
+        );
+        json_response(["column" => $column], 201);
+
+    // Columnas: renombrar
+    case "PATCH:column":
+        require_admin($board, $userId);
+        $columnId = (string) ($_GET["columnId"] ?? "");
+        column_index($board, $columnId);
+        $name = required_name("La columna");
+        db()->boards->updateOne(
+            ["_id" => $boardId, "columns.id" => $columnId],
+            ['$set' => ['columns.$.name' => $name]],
+        );
+        json_response(["column" => ["id" => $columnId, "name" => $name]]);
+
+    // Columnas: borrar (solo si está vacía)
+    case "DELETE:column":
+        require_admin($board, $userId);
+        $columnId = (string) ($_GET["columnId"] ?? "");
+        column_index($board, $columnId);
+        $count = db()->cards->countDocuments([
+            "boardId" => $boardId,
+            "columnId" => $columnId,
+        ]);
+        if ($count > 0) {
+            fail("La columna tiene tarjetas: muévelas o bórralas antes");
+        }
+        db()->boards->updateOne(
+            ["_id" => $boardId],
+            ['$pull' => ["columns" => ["id" => $columnId]]],
+        );
+        json_response(["ok" => true]);
+
+    // Columnas: mover a izquierda o derecha
+    case "PATCH:column-move":
+        require_admin($board, $userId);
+        $from = column_index($board, (string) ($_GET["columnId"] ?? ""));
+        $step = (body()["direction"] ?? "") === "left" ? -1 : 1;
+        $to = $from + $step;
+        $columns = $board["columns"];
+        if ($to < 0 || $to >= count($columns)) {
+            fail("La columna ya está en el extremo");
+        }
+        // Intercambiar la columna con su vecina
+        [$columns[$from], $columns[$to]] = [$columns[$to], $columns[$from]];
+        db()->boards->updateOne(
+            ["_id" => $boardId],
+            ['$set' => ["columns" => $columns]],
+        );
+        json_response(["columns" => $columns]);
 
     default:
         fail("Acción no válida", 404);
