@@ -12,6 +12,10 @@ COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 # La raíz web es la carpeta public/
 ENV APACHE_DOCUMENT_ROOT=/var/www/html/public
 RUN sed -ri 's!/var/www/html!${APACHE_DOCUMENT_ROOT}!g' /etc/apache2/sites-available/*.conf /etc/apache2/apache2.conf
+# Apache escucha en $PORT (Render pone 10000); en local se queda en 80
+ENV PORT=80
+RUN sed -ri 's/Listen 80$/Listen ${PORT}/' /etc/apache2/ports.conf \
+    && sed -ri 's/<VirtualHost \*:80>/<VirtualHost *:${PORT}>/' /etc/apache2/sites-available/000-default.conf
 
 WORKDIR /var/www/html
 

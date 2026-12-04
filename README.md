@@ -2,6 +2,8 @@
 
 Gestor de proyectos estilo kanban para la asignatura Cliente-Servidor. Cada proyecto es un **tablero** con columnas y tarjetas, y cada tarjeta tiene su **checklist** de objetivos y sus personas asignadas.
 
+ **URL:** <https://taskem.onrender.com/>
+
 - **Cliente:** HTML, Bootstrap 5 y JavaScript sin frameworks (`fetch` + JSON).
 - **Servidor:** PHP 8.3 con sesiones, que guarda los datos en **MongoDB Atlas** y vuelve a comprobar todos los permisos.
 
@@ -145,10 +147,22 @@ Abre <http://localhost:8000>. Los cambios en `public/` y `src/` se ven al recarg
 
 1. Crea un clúster gratuito (M0) en [cloud.mongodb.com](https://cloud.mongodb.com).
 2. En **Database Access**, crea un usuario con contraseña.
-3. En **Network Access**, añade tu IP (o `0.0.0.0/0` solo para pruebas).
+3. En **Network Access**, añade tu IP (o `0.0.0.0/0` si la vas a desplegar en Render).
 4. En **Connect → Drivers**, copia la cadena `mongodb+srv://…` y pégala en `MONGODB_URI` del `.env`.
 
 > ⚠️ Nunca subas el archivo `.env` al repositorio: contiene la contraseña de Atlas. Ya está en `.gitignore`.
+
+## Despliegue en Render
+
+La versión en línea está en <https://taskem.onrender.com/>, desplegada en [Render](https://render.com) como **Web Service** con el mismo `Dockerfile`.
+
+- Apache escucha en el puerto de la variable `PORT` (Render usa 10000; en local se queda en 80).
+- La cookie de sesión se marca como `secure` cuando la petición llega por HTTPS.
+- En Render solo hay que definir las variables `MONGODB_URI` y `MONGODB_DB`. `APP_DEBUG` no se pone en producción.
+- En Atlas, **Network Access** permite `0.0.0.0/0`, porque el plan gratuito de Render no tiene IP fija.
+- Cada `git push` a `main` vuelve a desplegar la web automáticamente.
+
+> El plan gratuito se duerme tras un rato sin visitas, así que la primera carga puede tardar casi un minuto.
 
 ## Cómo probar los roles
 

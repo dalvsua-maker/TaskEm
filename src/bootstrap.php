@@ -41,7 +41,9 @@ if (is_file($envFile)) {
 }
 
 // Sesión
-session_set_cookie_params(["httponly" => true, "samesite" => "Lax"]);
+// En Render llega por HTTPS a través de un proxy: la cookie solo viaja cifrada
+$https = ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https' || !empty($_SERVER['HTTPS']);
+session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => $https]);
 session_start();
 
 // Todas las respuestas de la API son JSON
