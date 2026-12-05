@@ -150,7 +150,7 @@ Abre <http://localhost:8000>. Los cambios en `public/` y `src/` se ven al recarg
 3. En **Network Access**, añade tu IP (o `0.0.0.0/0` si la vas a desplegar en Render).
 4. En **Connect → Drivers**, copia la cadena `mongodb+srv://…` y pégala en `MONGODB_URI` del `.env`.
 
-> ⚠️ Nunca subas el archivo `.env` al repositorio: contiene la contraseña de Atlas. Ya está en `.gitignore`.
+
 
 ## Despliegue en Render
 
